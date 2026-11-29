@@ -113,6 +113,10 @@ blockquote { margin: 10px 0; padding: 8px 14px; border-left: 3px solid var(--acc
 .tab { padding: 6px 12px; font-size: 13px; color: var(--muted); border: none; border-radius: 6px 6px 0 0; background: none; white-space: nowrap; }
 .tab.active { color: var(--text); background: var(--bg); }
 .tab.dirty::after { content: " ●"; color: var(--warn); }
+.tab.other { color: var(--text); box-shadow: inset 0 -2px 0 var(--line); }
+.tab .x { margin-left: 6px; padding: 0 3px; border-radius: 3px; opacity: .5; }
+.tab .x:hover { opacity: 1; background: var(--panel2); }
+#btn-split.on { background: rgba(79,140,255,.25); }
 .bar-actions { display: flex; gap: 6px; }
 #editor-wrap { flex: 1; display: flex; min-height: 0; }
 #files { width: 200px; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; font-size: 13px; }
@@ -124,6 +128,11 @@ blockquote { margin: 10px 0; padding: 8px 14px; border-left: 3px solid var(--acc
 .file .dir { color: var(--muted); }
 #editor { flex: 1; position: relative; min-width: 0; }
 #editor-empty { padding: 30px; }
+#editor2 { flex: 1; position: relative; min-width: 0; border-left: 1px solid var(--line); }
+#editor-wrap.split .focused { box-shadow: inset 0 2px 0 var(--accent); }
+.pane-name { display: none; position: absolute; top: 4px; right: 18px; z-index: 5; pointer-events: none; font-size: 11px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; }
+#editor-wrap.split .pane-name { display: block; }
+#editor-wrap.split .focused .pane-name { color: var(--text); border-color: var(--accent); }
 #editor textarea.plain { width: 100%; height: 100%; background: var(--code); color: var(--text); border: none; resize: none; padding: 10px 14px; font: 13px/1.5 Consolas, Menlo, monospace; tab-size: 2; outline: none; }
 
 /* results */

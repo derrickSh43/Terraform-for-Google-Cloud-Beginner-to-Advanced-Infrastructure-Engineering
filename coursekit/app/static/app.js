@@ -6,6 +6,7 @@ const S = {
   course: null, lesson: null, stage: "learn", viewStage: null,
   target: "workspace",            // which folder the editor shows: workspace | broken
   files: [], open: null, models: {}, dirty: new Set(),
+  open1: null, open2: null, pane: 0, editor2: null,   // split view: what each pane shows; open = the focused pane's file
   report: null, checking: false, editor: null, monaco: null, resultsTab: "req",
 };
 
@@ -599,18 +600,95 @@ function loadEditor() {
       window.require(["vs/editor/editor.main"], () => {
         clearTimeout(timer);
         S.monaco = window.monaco;
-        S.editor = S.monaco.editor.create($("#editor"), {
-          theme: "vs-dark", automaticLayout: true, fontSize: 13, minimap: { enabled: false },
-          tabSize: 2, insertSpaces: true, scrollBeyondLastLine: false, renderWhitespace: "selection", model: null,
-        });
-        S.editor.addCommand(S.monaco.KeyMod.CtrlCmd | S.monaco.KeyCode.KeyS, () => saveCurrent());
-        S.editor.addCommand(S.monaco.KeyMod.CtrlCmd | S.monaco.KeyCode.Enter, () => runCheck());
+        S.editor = createMonaco($("#editor"), 0);
+        $("#btn-split").hidden = false;                        // split view needs Monaco
         $("#editor-source").textContent = "editor: Monaco (VS Code)";
         resolve();
       }, fallback);
     };
     document.head.appendChild(s);
   });
+}
+
+function createMonaco(el, pane) {
+  const ed = S.monaco.editor.create(el, {
+    theme: "vs-dark", automaticLayout: true, fontSize: 13, minimap: { enabled: false },
+    tabSize: 2, insertSpaces: true, scrollBeyondLastLine: false, renderWhitespace: "selection", model: null,
+  });
+  ed.addCommand(S.monaco.KeyMod.CtrlCmd | S.monaco.KeyCode.KeyS, () => saveCurrent());
+  ed.addCommand(S.monaco.KeyMod.CtrlCmd | S.monaco.KeyCode.Enter, () => runCheck());
+  ed.onDidFocusEditorText(() => focusPane(pane));
+  return ed;
+}
+
+// Which pane file clicks go to: the one you last typed or clicked in.
+function focusPane(i, force = false) {
+  if (S.pane === i && !force) return;
+  S.pane = S.editor2 ? i : 0;
+  S.open = S.pane ? S.open2 : S.open1;
+  $("#editor").classList.toggle("focused", S.pane === 0);
+  $("#editor2").classList.toggle("focused", S.pane === 1);
+  renderFiles();
+}
+
+// In split view each pane shows which file it holds.
+function paneNames() {
+  for (const [box, f] of [["#editor", S.open1], ["#editor2", S.open2]]) {
+    const el = $(box);
+    let tag = el.querySelector(":scope > .pane-name");
+    if (!tag) { tag = document.createElement("div"); tag.className = "pane-name"; el.appendChild(tag); }
+    tag.textContent = f || "";
+    tag.style.visibility = f ? "" : "hidden";
+  }
+}
+
+// Two files side by side (e.g. legacy code on the left, the module you're writing on the right).
+// Both panes share the same models, so a file open in both stays in sync.
+function toggleSplit() {
+  if (!S.monaco) return;
+  const box = $("#editor2");
+  if (S.editor2) {
+    S.editor2.dispose(); S.editor2 = null; S.open2 = null; box.hidden = true;
+    focusPane(0, true);
+  } else {
+    box.hidden = false;
+    S.editor2 = createMonaco(box, 1);
+    const other = Object.keys(S.models).reverse().find((f) => f !== S.open1);
+    focusPane(1, true);
+    if (other || S.open1) openFile(other || S.open1);
+  }
+  $("#editor-wrap").classList.toggle("split", !!S.editor2);
+  $("#btn-split").classList.toggle("on", !!S.editor2);
+}
+
+async function closeTab(path) {
+  if (S.dirty.has(path)) await saveAll();
+  const model = S.models[path];
+  if (!model) return;
+  delete S.models[path];
+  const rest = Object.keys(S.models), next = rest[rest.length - 1] || null;
+  if (S.open2 === path) { S.open2 = next; S.editor2?.setModel(next ? S.models[next] : null); }
+  if (S.open1 === path) {
+    S.open1 = next;
+    if (S.monaco) S.editor.setModel(next ? S.models[next] : null);
+    else if (next) S.editor.plain.value = S.models[next].text;
+    if (!next) showEmpty(true);
+  }
+  model.dispose?.();
+  focusPane(S.pane, true);
+}
+
+// Tab names: just the file name, unless two open files share it (main.tf in every module).
+function tabLabels(paths) {
+  const labels = {};
+  for (const f of paths) {
+    const parts = f.split("/");
+    let n = 1;
+    const name = () => parts.slice(-n).join("/");
+    while (n < parts.length && paths.some((g) => g !== f && g.split("/").slice(-n).join("/") === name())) n++;
+    labels[f] = name();
+  }
+  return labels;
 }
 
 function plainEditor() {
@@ -628,8 +706,9 @@ async function switchTarget(target, force = false) {
   await S.editorReady;
   if (S.target === target && !force && S.files.length) return;
   if (S.dirty.size) await saveAll();
+  if (S.editor2) toggleSplit();
   for (const m of Object.values(S.models)) m.dispose?.();
-  S.models = {}; S.dirty.clear(); S.open = null; S.target = target;
+  S.models = {}; S.dirty.clear(); S.open = S.open1 = S.open2 = null; S.pane = 0; S.target = target;
   $("#files-label").textContent = target === "broken" ? `workspace/${S.lesson.id}-broken` : "Your files";
   if (!S.lesson.started && target === "workspace") { S.files = []; renderFiles(); showEmpty(true); return; }
   S.files = (await api(`/api/files?id=${S.lesson.id}&target=${target}`)).files;
@@ -651,9 +730,11 @@ function renderFiles() {
     return `<div class="file ${f === S.open ? "active" : ""} ${S.dirty.has(f) ? "dirty" : ""}" data-f="${esc(f)}" title="${esc(f)}">${label}</div>`;
   }).join("");
   $("#file-list").querySelectorAll(".file").forEach((el) => el.onclick = () => openFile(el.dataset.f));
-  const tabs = Object.keys(S.models);
-  $("#tabs").innerHTML = tabs.map((f) => `<button class="tab ${f === S.open ? "active" : ""} ${S.dirty.has(f) ? "dirty" : ""}" data-f="${esc(f)}">${esc(f.split("/").pop())}</button>`).join("");
-  $("#tabs").querySelectorAll(".tab").forEach((el) => el.onclick = () => openFile(el.dataset.f));
+  const tabs = Object.keys(S.models), labels = tabLabels(tabs);
+  const elsewhere = S.editor2 ? (S.pane ? S.open1 : S.open2) : null;     // the other pane's file
+  $("#tabs").innerHTML = tabs.map((f) => `<button class="tab ${f === S.open ? "active" : ""} ${f === elsewhere && f !== S.open ? "other" : ""} ${S.dirty.has(f) ? "dirty" : ""}" data-f="${esc(f)}" title="${esc(f)}">${esc(labels[f])}<span class="x" title="Close">×</span></button>`).join("");
+  paneNames();
+  $("#tabs").querySelectorAll(".tab").forEach((el) => el.onclick = (e) => e.target.closest(".x") ? closeTab(el.dataset.f) : openFile(el.dataset.f));
 }
 
 async function openFile(path) {
@@ -670,9 +751,14 @@ async function openFile(path) {
     }
   }
   S.open = path;
-  showEmpty(false);
-  if (S.monaco) S.editor.setModel(S.models[path]);
-  else { S.editor.plain.disabled = false; S.editor.plain.value = S.models[path].text; }
+  if (S.pane === 1 && S.editor2) {
+    S.open2 = path; S.editor2.setModel(S.models[path]);
+  } else {
+    S.open1 = path;
+    showEmpty(false);
+    if (S.monaco) S.editor.setModel(S.models[path]);
+    else { S.editor.plain.disabled = false; S.editor.plain.value = S.models[path].text; }
+  }
   markErrors();
   renderFiles();
 }
@@ -727,7 +813,7 @@ async function formatFiles() {
   for (const f of r.changed) {
     if (!S.models[f]) continue;
     const t = (await api(`/api/file?id=${S.lesson.id}&target=${S.target}&path=${encodeURIComponent(f)}`)).text;
-    if (S.monaco) { S.models[f].setValue(t); S.dirty.delete(f); } else { S.models[f].text = t; if (f === S.open) S.editor.plain.value = t; }
+    if (S.monaco) { S.models[f].setValue(t); S.dirty.delete(f); } else { S.models[f].text = t; if (f === S.open1) S.editor.plain.value = t; }
   }
   renderFiles();
   toast(r.changed.length ? `Formatted ${r.changed.join(", ")}` : "Already formatted ✓", "ok");
@@ -757,6 +843,7 @@ function wire() {
   $("#btn-fmt").onclick = () => formatFiles();
   $("#btn-check").onclick = () => runCheck();
   $("#btn-new").onclick = () => newFile();
+  $("#btn-split").onclick = () => toggleSplit();
   document.querySelectorAll("#results-tabs button").forEach((b) => b.onclick = () => { S.resultsTab = b.dataset.tab; renderResults(); });
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveCurrent(); }
