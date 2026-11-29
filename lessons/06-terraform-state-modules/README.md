@@ -46,6 +46,28 @@ bucket afterwards), and is applied rarely by the platform team. Protect it with
 versioning, uniform access, public access prevention and
 `lifecycle { prevent_destroy = true }`.
 
+**Where is `lifecycle` documented?** Not on the provider's registry pages.
+`lifecycle` is a Terraform *meta-argument*, part of the language itself, so it works on
+every resource from every provider. Look it up in the Terraform docs under
+**Meta-Arguments → lifecycle**. (`count`, `for_each`, `depends_on` and `provider` are
+meta-arguments too, and also aren't on the provider pages.)
+
+**`prevent_destroy` vs. `deletion_policy` vs. `deletion_protection`.** On some
+resources' registry pages you'll find a provider argument `deletion_policy`. It looks
+like the same thing, but it isn't:
+
+| Guard | Defined by | Stored in | Still protects if the resource block is deleted? | Stops a console / `gcloud` delete? |
+|---|---|---|---|---|
+| `lifecycle { prevent_destroy = true }` | Terraform | Your config | **No**: the guard goes with the block | No |
+| `deletion_policy = "PREVENT"` | The Google provider, on some resources | Terraform state | **Yes**: state remembers it | No |
+| `deletion_protection = true` (e.g. VMs, Cloud SQL) | The Google Cloud API | The resource itself | Yes, until someone turns it off | **Yes** |
+
+`prevent_destroy` is the one every Terraform engineer knows, and the one this lesson's
+checks look for. Its gap: removing the resource from the code removes the guard too.
+`deletion_policy` closes that gap, and `deletion_protection` guards against people,
+not just Terraform. For a state bucket, versioning is the real safety net: whatever
+deletes an object, an older version can bring it back.
+
 One bucket, **one prefix per environment**: `envs/dev`, `envs/prod`. Same
 prefix = same state file = disaster.
 

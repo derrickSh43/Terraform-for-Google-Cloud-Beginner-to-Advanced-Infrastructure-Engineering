@@ -62,9 +62,23 @@ variables, which is why the bucket name is a literal.
 
 ## Part B — Write the modules (R6.5 – R6.7, R6.10)
 
-Move code out of `legacy/` into modules. Each module gets `main.tf`,
-`variables.tf` and `outputs.tf`, with **a description on every variable and
-output** (R6.7). No `provider` blocks inside modules.
+Copy code out of `legacy/` into the **four module folders that already exist** under
+`modules/`. Don't create folders inside `legacy/`, and don't make one module per legacy
+file: modules group resources **by purpose**. Leave `legacy/` itself untouched; it's
+your reference.
+
+| Legacy file(s) | Goes into |
+|---|---|
+| `apis.tf`, `main.tf` (assets bucket, `google_client_config`) | `modules/foundation` |
+| `network.tf`, plus the app subnet from `app.tf` | `modules/network` |
+| `firewall.tf` (all three rules) | `modules/firewall` |
+| `compute.tf` + `iam.tf` (web), and the service account, IAM and VM from `app.tf` | `modules/vm-service`, written once and called twice |
+| `outputs.tf` | `envs/dev/outputs.tf` (and prod), reading module outputs |
+| `providers.tf`, `versions.tf`, `variables.tf`, `terraform.tfvars` | Nowhere: `envs/dev` and `envs/prod` already have their own |
+
+Each of the four modules gets `main.tf`, `variables.tf` and `outputs.tf`, with
+**a description on every variable and output** (R6.7). No `provider` blocks inside
+modules.
 
 | Module | Contains | Suggested inputs → outputs |
 |---|---|---|
