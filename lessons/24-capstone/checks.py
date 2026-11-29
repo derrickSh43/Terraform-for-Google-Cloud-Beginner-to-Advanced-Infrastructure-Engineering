@@ -215,9 +215,11 @@ def pipeline(plan):
 def platform_tests(plan):
     problems = []
     for m in PLATFORM_MODULES:
-        files = plan.source.test_files(f"modules/{m}/tests")
+        files = {n: b for n, b in plan.source.test_files(f"modules/{m}/tests").items() if n.count("/") == 3}
         if not files:
-            problems.append(f"modules/{m}: no tests/*.tftest.hcl")
+            stray = sorted(plan.source.test_files(f"modules/{m}"))
+            where = f" (found {', '.join(stray)}: only files directly in tests/ are run)" if stray else ""
+            problems.append(f"modules/{m}: no tests/*.tftest.hcl{where}")
             continue
         blocks = [b for bl in files.values() for b in bl]
         runs = [b for b in blocks if b.type == "run"]

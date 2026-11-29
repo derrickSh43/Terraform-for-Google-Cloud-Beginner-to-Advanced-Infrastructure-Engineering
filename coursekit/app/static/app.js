@@ -6,6 +6,7 @@ const S = {
   course: null, lesson: null, stage: "learn", viewStage: null,
   target: "workspace",            // which folder the editor shows: workspace | broken
   files: [], open: null, models: {}, dirty: new Set(),
+  expanded: new Set(),                                // folders open in the file tree
   open1: null, open2: null, pane: 0, editor2: null,   // split view: what each pane shows; open = the focused pane's file
   report: null, checking: false, editor: null, monaco: null, resultsTab: "req",
 };
@@ -712,6 +713,7 @@ async function switchTarget(target, force = false) {
   $("#files-label").textContent = target === "broken" ? `workspace/${S.lesson.id}-broken` : "Your files";
   if (!S.lesson.started && target === "workspace") { S.files = []; renderFiles(); showEmpty(true); return; }
   S.files = (await api(`/api/files?id=${S.lesson.id}&target=${target}`)).files;
+  loadExpanded();
   renderFiles();
   setSaveState("saved");
   if (S.files.length) await openFile(S.files.find((f) => f === "main.tf") || S.files[0]); else showEmpty(true);
@@ -723,13 +725,63 @@ function showEmpty(on) {
   if (S.editor && !S.editor.plain) $("#editor").querySelector(".monaco-editor") && ($("#editor").querySelector(".monaco-editor").style.visibility = on ? "hidden" : "visible");
 }
 
+// The file list is a tree: folders first, collapsible. Which folders are open is remembered per lesson.
+function treeKey() { return `course-tree:${S.lesson.id}:${S.target}`; }
+
+function loadExpanded() {
+  try { S.expanded = new Set(JSON.parse(localStorage.getItem(treeKey()) || "null") || []); }
+  catch { S.expanded = new Set(); }
+}
+
+function saveExpanded() {
+  try { localStorage.setItem(treeKey(), JSON.stringify([...S.expanded])); } catch { /* private mode: just don't remember */ }
+}
+
+function expandTo(path) {                        // open every folder above a file
+  const parts = path.split("/");
+  let changed = false;
+  for (let i = 1; i < parts.length; i++) {
+    const d = parts.slice(0, i).join("/") + "/";
+    if (!S.expanded.has(d)) { S.expanded.add(d); changed = true; }
+  }
+  if (changed) saveExpanded();
+}
+
+function fileTree(paths) {
+  const root = { dirs: {}, files: [] };
+  for (const p of paths) {
+    let node = root;
+    for (const d of p.split("/").slice(0, -1)) node = node.dirs[d] ||= { dirs: {}, files: [] };
+    node.files.push(p);
+  }
+  return root;
+}
+
+function treeHtml(node, prefix = "", depth = 0) {
+  let html = "";
+  for (const name of Object.keys(node.dirs).sort()) {
+    const dir = prefix + name + "/", open = S.expanded.has(dir);
+    const dirty = [...S.dirty].some((f) => f.startsWith(dir));
+    html += `<div class="dir-row ${dirty && !open ? "dirty" : ""}" data-d="${esc(dir)}" title="${esc(dir)}" style="padding-left:${8 + depth * 12}px">`
+      + `<span class="chev">${open ? "▾" : "▸"}</span><span class="name">${esc(name)}</span>`
+      + `<button class="icon small add" data-add="${esc(dir)}" title="New file in ${esc(dir)}">＋</button></div>`;
+    if (open) html += treeHtml(node.dirs[name], dir, depth + 1);
+  }
+  for (const f of node.files) {
+    html += `<div class="file ${f === S.open ? "active" : ""} ${S.dirty.has(f) ? "dirty" : ""}" data-f="${esc(f)}" title="${esc(f)}" style="padding-left:${22 + depth * 12}px">${esc(f.split("/").pop())}</div>`;
+  }
+  return html;
+}
+
 function renderFiles() {
-  $("#file-list").innerHTML = S.files.map((f) => {
-    const i = f.lastIndexOf("/");
-    const label = i < 0 ? esc(f) : `<span class="dir">${esc(f.slice(0, i + 1))}</span>${esc(f.slice(i + 1))}`;
-    return `<div class="file ${f === S.open ? "active" : ""} ${S.dirty.has(f) ? "dirty" : ""}" data-f="${esc(f)}" title="${esc(f)}">${label}</div>`;
-  }).join("");
+  $("#file-list").innerHTML = treeHtml(fileTree(S.files));
   $("#file-list").querySelectorAll(".file").forEach((el) => el.onclick = () => openFile(el.dataset.f));
+  $("#file-list").querySelectorAll(".dir-row").forEach((el) => el.onclick = (e) => {
+    if (e.target.closest(".add")) return newFile(el.dataset.d);
+    const d = el.dataset.d;
+    S.expanded.has(d) ? S.expanded.delete(d) : S.expanded.add(d);
+    saveExpanded(); renderFiles();
+  });
   const tabs = Object.keys(S.models), labels = tabLabels(tabs);
   const elsewhere = S.editor2 ? (S.pane ? S.open1 : S.open2) : null;     // the other pane's file
   $("#tabs").innerHTML = tabs.map((f) => `<button class="tab ${f === S.open ? "active" : ""} ${f === elsewhere && f !== S.open ? "other" : ""} ${S.dirty.has(f) ? "dirty" : ""}" data-f="${esc(f)}" title="${esc(f)}">${esc(labels[f])}<span class="x" title="Close">×</span></button>`).join("");
@@ -738,6 +790,7 @@ function renderFiles() {
 }
 
 async function openFile(path) {
+  expandTo(path);
   if (!S.models[path]) {
     const r = await api(`/api/file?id=${S.lesson.id}&target=${S.target}&path=${encodeURIComponent(path)}`);
     if (S.monaco) {
@@ -819,14 +872,20 @@ async function formatFiles() {
   toast(r.changed.length ? `Formatted ${r.changed.join(", ")}` : "Already formatted ✓", "ok");
 }
 
-async function newFile() {
+// folder = "modules/network/" when started from a folder's ＋, so only the file name is typed.
+async function newFile(folder = "") {
   if (!S.lesson.started) return;
-  const name = prompt("New file (path inside your folder), e.g. outputs.tf or modules/web/main.tf");
-  if (!name) return;
+  const name = prompt(folder
+    ? `New file in ${folder}\nFile name, e.g. outputs.tf`
+    : "New file (path inside your folder), e.g. outputs.tf or modules/web/main.tf");
+  if (!name?.trim()) return;
+  const path = folder + name.trim().replace(/^\/+/, "");
+  if (/\.txt$/i.test(path) && !confirm(`"${path}" ends in .txt, so Terraform will ignore it. Create it anyway?`)) return;
+  if (S.files.includes(path)) { await openFile(path); return; }
   try {
-    await api("/api/file", { id: S.lesson.id, target: S.target, path: name.trim(), text: "" });
+    await api("/api/file", { id: S.lesson.id, target: S.target, path, text: "" });
     S.files = (await api(`/api/files?id=${S.lesson.id}&target=${S.target}`)).files;
-    await openFile(name.trim());
+    await openFile(path);
   } catch (e) { toast(e.message, "bad"); }
 }
 

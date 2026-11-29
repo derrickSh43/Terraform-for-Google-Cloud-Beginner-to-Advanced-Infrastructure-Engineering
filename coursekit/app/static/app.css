@@ -126,6 +126,13 @@ blockquote { margin: 10px 0; padding: 8px 14px; border-left: 3px solid var(--acc
 .file.active { background: rgba(79,140,255,.2); }
 .file.dirty::after { content: " ●"; color: var(--warn); }
 .file .dir { color: var(--muted); }
+.dir-row { display: flex; align-items: center; padding: 3px 6px 3px 8px; cursor: pointer; white-space: nowrap; color: #cfd3d8; }
+.dir-row:hover { background: var(--panel2); }
+.dir-row .chev { width: 14px; flex: none; color: var(--muted); font-size: 10px; }
+.dir-row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.dir-row .add { visibility: hidden; padding: 0 5px; line-height: 16px; }
+.dir-row:hover .add { visibility: visible; }
+.dir-row.dirty .name::after { content: " ●"; color: var(--warn); }
 #editor { flex: 1; position: relative; min-width: 0; }
 #editor-empty { padding: 30px; }
 #editor2 { flex: 1; position: relative; min-width: 0; border-left: 1px solid var(--line); }

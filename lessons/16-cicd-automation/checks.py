@@ -223,7 +223,12 @@ def default_permissions(plan):
 @requirement("R16.9", "Your modules have their own tests",
              hint="modules/<name>/tests/*.tftest.hcl with mock_provider, at least 3 run blocks and 5 assertions in total")
 def module_tests(plan):
-    files = plan.source.test_files("modules")
+    found = plan.source.test_files("modules")
+    # Only modules/<name>/tests/*.tftest.hcl are run (lab: the checks job and the tests stage); others never run.
+    files = {n: b for n, b in found.items() if re.fullmatch(r"modules/[^/]+/tests/[^/]+[.]tftest[.]hcl", n)}
+    stray = sorted(set(found) - set(files))
+    require(files or not stray, "Terraform never runs these test files - move them into modules/<name>/tests/:\n  "
+            + "\n  ".join(stray))
     require(files, "No .tftest.hcl files under modules/*/tests/")
     runs = asserts = 0
     mocked = False
